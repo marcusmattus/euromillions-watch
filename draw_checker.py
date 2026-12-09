@@ -9,14 +9,14 @@ from zoneinfo import ZoneInfo
 DRAW_DATETIME_LOCAL = None  # set via init
 
 
-def draw_datetime(tz_name: str = "Europe/London", date: str = "2026-10-23", time: str = "20:15") -> datetime:
+def draw_datetime(tz_name: str = "Europe/London", date: str = "2026-12-11", time: str = "20:15") -> datetime:
     tz = ZoneInfo(tz_name)
     d = datetime.strptime(date, "%Y-%m-%d").date()
     h, m = time.split(":")
     return datetime(d.year, d.month, d.day, int(h), int(m), tzinfo=tz)
 
 
-def is_draw_reached(tz_name="Europe/London", date="2026-10-23", time="20:15") -> bool:
+def is_draw_reached(tz_name="Europe/London", date="2026-12-11", time="20:15") -> bool:
     return datetime.now(ZoneInfo(tz_name)) >= draw_datetime(tz_name, date, time)
 
 

@@ -3,8 +3,8 @@ import json, os
 from datetime import datetime, timezone
 from draw_checker import is_draw_reached, draw_datetime, fetch_latest_results, compare
 
-TZ, DATE, TIME = "Europe/London", "2026-10-23", "20:15"
-MAIN, STARS = [9, 11, 17, 33, 45], [8, 10]
+TZ, DATE, TIME = "Europe/London", "2026-12-11", "20:15"
+MAIN, STARS = [11, 17, 23, 42, 48], [3, 9]
 
 dt = draw_datetime(TZ, DATE, TIME)
 now = datetime.now(timezone.utc)
