@@ -1,7 +1,7 @@
 name: update-status
+# The Next.js app (app/api/status) now checks results live, so this no longer runs on a schedule.
+# Kept for manual runs only: its 5-minute commits would otherwise trigger a new deploy each time.
 on:
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
 permissions:
   contents: write
