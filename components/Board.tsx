@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Orbit from "./Orbit";
-import { AFFIRMATIONS, MAIN_TIMINGS, RITUAL, SAMPLE_FUNDS, TICKET } from "@/lib/ticket";
+import { AFFIRMATIONS, MAIN_TIMINGS, RITUAL, SAMPLE_FUNDS, SCROLL, SCROLL_SOURCES, SCROLL_TIMINGS, TICKET } from "@/lib/ticket";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const MAIN = "/audio/main.mp3";
+const SCROLL_AUDIO = "/audio/scroll.mp3";
+const VERSES = SCROLL.flatMap((c) => c.verses);
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -68,26 +70,74 @@ function useAmbient() {
   return { on, start, stop, toggle };
 }
 
+type Track = { src: string; label: string };
+type LogEntry = { played?: boolean; spoken?: boolean; note?: string };
+
+function dayKey(d: Date) {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 export default function Board({ children }: { children: React.ReactNode }) {
   const audio = useRef<HTMLAudioElement | null>(null);
   const stopAt = useRef<number | null>(null);
+  const queue = useRef<Track[]>([]);
+  const loopRef = useRef(false);
+  const current = useRef<Track | null>(null);
   const [status, setStatus] = useState("Recorded in my own voice. Press play, close your eyes, and breathe.");
   const [progress, setProgress] = useState(0);
   const [lit, setLit] = useState(-1);
+  const [litVerse, setLitVerse] = useState(-1);
+  const [loop, setLoop] = useState(false);
   const [today, setToday] = useState("");
   const [ticks, setTicks] = useState<Record<string, boolean>>({});
   const [funds, setFunds] = useState<string[] | null>(null);
   const [draft, setDraft] = useState("");
+  const [log, setLog] = useState<Record<string, LogEntry>>({});
   const amb = useAmbient();
 
+  const updateLog = useCallback((date: string, patch: Partial<LogEntry>) => {
+    setLog((prev) => {
+      const next = { ...prev, [date]: { ...prev[date], ...patch } };
+      save("vb-scroll-log", next);
+      return next;
+    });
+  }, []);
+
+  const start = useCallback((t: Track, from = 0, to?: number) => {
+    const au = audio.current;
+    if (!au) return;
+    current.current = t;
+    stopAt.current = to ?? null;
+    au.loop = loopRef.current && to == null && queue.current.length === 0;
+    if ("mediaSession" in navigator) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: t.label, artist: "In my own voice", album: "EuroMillions Vision Board",
+          artwork: [{ src: "/icon-512.png", sizes: "512x512", type: "image/png" }],
+        });
+      } catch { /* MediaMetadata unsupported */ }
+    }
+    const go = () => {
+      try { au.currentTime = from; } catch { /* not seekable yet */ }
+      au.play().then(() => setStatus(`Playing: ${t.label}`)).catch(() => setStatus("Tap play again to start the audio."));
+    };
+    if (!au.src.endsWith(t.src)) {
+      au.src = t.src;
+      au.addEventListener("loadedmetadata", go, { once: true });
+      au.load();
+    } else go();
+  }, []);
+
   useEffect(() => {
-    const t = new Date();
-    setToday(`${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`);
+    const now = new Date();
+    setToday(dayKey(now));
     setTicks(load("vb-ticks-" + TICKET.drawDate, {}));
     setFunds(load<string[] | null>("vb-funds", null));
+    setLog(load<Record<string, LogEntry>>("vb-scroll-log", {}));
 
     const au = new Audio();
     au.preload = "none";
+    au.setAttribute("playsinline", "");
     audio.current = au;
     const onTime = () => {
       const t = au.currentTime;
@@ -97,38 +147,81 @@ export default function Board({ children }: { children: React.ReactNode }) {
         for (let i = 0; i < AFFIRMATIONS.length; i++) if (t >= MAIN_TIMINGS[i] && t < MAIN_TIMINGS[i + 1]) k = i;
         setLit(k);
       }
+      if (au.src.endsWith(SCROLL_AUDIO)) {
+        let k = -1;
+        for (let i = 0; i < VERSES.length; i++) if (t >= SCROLL_TIMINGS[i] && t < SCROLL_TIMINGS[i + 1]) k = i;
+        setLitVerse(k);
+      }
       if (stopAt.current != null && t >= stopAt.current) {
-        au.pause(); stopAt.current = null; setLit(-1);
+        au.pause(); stopAt.current = null; setLit(-1); setLitVerse(-1);
         setStatus("Press play whenever you are ready.");
       }
     };
-    const onEnd = () => { setLit(-1); setProgress(100); setStatus("Complete. Sit in the feeling for a moment."); };
+    const onEnd = () => {
+      setLit(-1); setLitVerse(-1); setProgress(100);
+      if (au.src.endsWith(SCROLL_AUDIO)) updateLog(dayKey(new Date()), { played: true });
+      const next = queue.current.shift();
+      if (next) { start(next); return; }
+      setStatus("Complete. Sit in the feeling for a moment.");
+    };
     const onErr = () => setStatus("The recording could not load. Check your connection and try again.");
     au.addEventListener("timeupdate", onTime);
     au.addEventListener("ended", onEnd);
     au.addEventListener("error", onErr);
+
+    // lock-screen / background controls
+    if ("mediaSession" in navigator) {
+      const ms = navigator.mediaSession;
+      const set = (a: MediaSessionAction, h: MediaSessionActionHandler | null) => { try { ms.setActionHandler(a, h); } catch { /* unsupported action */ } };
+      set("play", () => { void au.play(); });
+      set("pause", () => au.pause());
+      set("stop", () => { au.pause(); queue.current = []; });
+      set("seekbackward", () => { au.currentTime = Math.max(0, au.currentTime - 10); });
+      set("seekforward", () => { au.currentTime = Math.min(au.duration || 0, au.currentTime + 10); });
+      set("nexttrack", () => { const n = queue.current.shift(); if (n) start(n); });
+    }
     return () => { au.pause(); au.removeEventListener("timeupdate", onTime); au.removeEventListener("ended", onEnd); au.removeEventListener("error", onErr); };
-  }, []);
+  }, [start, updateLog]);
 
   const play = (src: string, label: string, from = 0, to?: number) => {
-    const au = audio.current;
-    if (!au) return;
-    stopAt.current = to ?? null;
-    const go = () => {
-      try { au.currentTime = from; } catch { /* not seekable yet */ }
-      au.play().then(() => setStatus(`Playing: ${label}`)).catch(() => setStatus("Tap play again to start the audio."));
-    };
-    if (!au.src.endsWith(src)) {
-      au.src = src;
-      au.addEventListener("loadedmetadata", go, { once: true });
-      au.load();
-    } else go();
+    queue.current = [];
+    start({ src, label }, from, to);
+  };
+
+  const playPractice = () => {
+    const day = RITUAL.find((d) => d.date === today);
+    const tracks: Track[] = [
+      { src: SCROLL_AUDIO, label: "The Scroll of Protection and Abundance" },
+      { src: MAIN, label: "Affirmations" },
+      ...(day ? [{ src: day.audio, label: `Day ${day.n} \u00b7 ${day.title}` }] : []),
+    ];
+    amb.start(true);
+    queue.current = tracks.slice(1);
+    start(tracks[0]);
+  };
+
+  const toggleLoop = () => {
+    const v = !loopRef.current;
+    loopRef.current = v; setLoop(v);
+    if (audio.current) audio.current.loop = v && stopAt.current == null && queue.current.length === 0;
   };
 
   const stopAll = () => {
-    audio.current?.pause(); stopAt.current = null; setLit(-1); amb.stop();
+    audio.current?.pause(); stopAt.current = null; queue.current = []; setLit(-1); setLitVerse(-1); amb.stop();
     setStatus("Stopped. Press play whenever you are ready.");
   };
+
+  // daily scroll log
+  const entry = log[today] ?? {};
+  const doneOn = (d: string) => !!(log[d]?.played || log[d]?.spoken);
+  let streak = 0;
+  if (today) {
+    const d = new Date();
+    if (!doneOn(dayKey(d))) d.setDate(d.getDate() - 1); // today not done yet: count up to yesterday
+    while (doneOn(dayKey(d))) { streak++; d.setDate(d.getDate() - 1); }
+  }
+  const history = Object.keys(log).filter((d) => d !== today && (doneOn(d) || log[d]?.note)).sort().reverse().slice(0, 30);
+  const fmtDay = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 
   const toggleTick = (k: string, v: boolean) => {
     const next = { ...ticks, [k]: v };
@@ -156,7 +249,9 @@ export default function Board({ children }: { children: React.ReactNode }) {
             <div className="player">
               <div className="prow">
                 <button className="btn primary" onClick={() => { amb.start(true); play(MAIN, "Affirmations"); }}>▶ Play affirmations</button>
+                <button className="btn" onClick={playPractice}>▶ Daily practice</button>
                 <button className="btn" onClick={stopAll}>Stop</button>
+                <button className="btn" aria-pressed={loop} onClick={toggleLoop}>Repeat: {loop ? "on" : "off"}</button>
                 <button className="btn" aria-pressed={amb.on} onClick={amb.toggle}>Ambient tone: {amb.on ? "on" : "off"}</button>
               </div>
               <div className="prog"><div className="bar" style={{ width: `${progress}%` }} /></div>
@@ -185,7 +280,76 @@ export default function Board({ children }: { children: React.ReactNode }) {
         </div>
       </section>
 
-      <section className="band">
+      <section className="band scroll-band">
+        <div className="wrap scroll">
+          <div>
+            <p className="kick">Read in my own voice</p>
+            <h2 className="sec-h">The Scroll of Protection and Abundance</h2>
+            <p className="sub">Eighteen verses for every day: protection, abundance, and the word of blessing taken up as a weapon. Tap a verse to hear it on its own. It keeps playing with the screen locked.</p>
+            <button className="btn primary" onClick={() => { amb.start(true); play(SCROLL_AUDIO, "The Scroll of Protection and Abundance"); }}>▶ Play the scroll</button>
+
+            <div className="log">
+              <div className="logtop">
+                <p className="label">Today{today ? " \u00b7 " + fmtDay(today) : ""}</p>
+                <p className="streak">{streak} day{streak === 1 ? "" : "s"} in a row</p>
+              </div>
+              <label className="chk">
+                <input type="checkbox" checked={!!entry.played} onChange={(e) => updateLog(today, { played: e.target.checked })} />
+                <span>Played the scroll in my voice <em>(ticks itself when it plays to the end)</em></span>
+              </label>
+              <label className="chk">
+                <input type="checkbox" checked={!!entry.spoken} onChange={(e) => updateLog(today, { spoken: e.target.checked })} />
+                <span>Spoke it aloud myself</span>
+              </label>
+              <textarea value={entry.note ?? ""} onChange={(e) => updateLog(today, { note: e.target.value })}
+                placeholder="Today's blessing, gratitude or what came in…" aria-label="Note for today" rows={3} />
+              <p className="note">Saved on this device as you type, one entry per day.</p>
+              {history.length > 0 && (
+                <details className="hist">
+                  <summary>Past days ({history.length})</summary>
+                  <ul>
+                    {history.map((d) => (
+                      <li key={d}>
+                        <span className="hd">{fmtDay(d)}</span>
+                        <span className="hm">{[log[d].played && "played", log[d].spoken && "spoken"].filter(Boolean).join(" \u00b7 ") || "note"}</span>
+                        {log[d].note && <span className="hn">{log[d].note}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </div>
+            <div className="sources">
+              <p className="label">Drawn from (King James Version)</p>
+              {SCROLL_SOURCES.map((v) => (
+                <p key={v.ref}><em>{v.ref}</em> {v.text}</p>
+              ))}
+            </div>
+          </div>
+          <div className="verses">
+            {SCROLL.map((c, ci) => (
+              <div key={c.title}>
+                <h3>Chapter {ci + 1}: {c.title}</h3>
+                <ol start={ci * 6 + 1}>
+                  {c.verses.map((v, vi) => {
+                    const i = ci * 6 + vi;
+                    return (
+                      <li key={i}>
+                        <button className={"verse" + (litVerse === i ? " on" : "")}
+                          onClick={() => SCROLL_TIMINGS.length > i + 1 && play(SCROLL_AUDIO, `Verse ${i + 1}`, SCROLL_TIMINGS[i] - 0.2, SCROLL_TIMINGS[i + 1])}>
+                          {v}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="band alt">
         <div className="wrap">
           <h2 className="sec-h">The 3-day ritual</h2>
           <p className="sub">Plant, feel, then let go on draw day. Each day has a morning, midday and night practice plus its own guided voiceover in my voice. Ticks are saved on this device.</p>
@@ -220,7 +384,7 @@ export default function Board({ children }: { children: React.ReactNode }) {
         </div>
       </section>
 
-      <section className="band alt">
+      <section className="band">
         <div className="wrap fund">
           <div>
             <h2 className="sec-h">What this win funds</h2>

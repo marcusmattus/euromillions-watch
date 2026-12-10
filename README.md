@@ -4,11 +4,13 @@ A Next.js web app for one EuroMillions line: a live draw watch plus a vision boa
 
 - **Draw watch**: counts down to the draw, checks published results every 30 seconds through `/api/status`, and reveals the balls with matches highlighted. A result only counts once its draw date matches the ticket's.
 - **Vision board**: the five numbers in orbit, an affirmation wall that lights up in time with `public/audio/main.mp3`, a Plant / Feel / Release ritual with a voiceover per day, and a "what this win funds" list saved on the device.
+- **The Scroll of Protection and Abundance**: 18 verses in three chapters (Protection, Abundance, The Weapon), read in my voice with each verse lit as it plays. A daily log saves each day on the device (played, spoken aloud, a note), with a streak and past days.
+- **Background audio**: keeps playing with the screen locked, with lock-screen controls, a repeat switch, and "Daily practice" (scroll, then affirmations, then today's ritual voiceover).
 - Installs to a phone home screen (web app manifest, full screen).
 
 ## New ticket
 
-Edit `lib/ticket.ts` (numbers, draw time, ritual dates), replace the four files in `public/audio/`, and update `MAIN_TIMINGS` to the second each affirmation starts in `main.mp3`.
+Edit `lib/ticket.ts` (numbers, draw time, ritual dates), replace the files in `public/audio/`, and update `MAIN_TIMINGS` and `SCROLL_TIMINGS` to the second each affirmation starts in `main.mp3`.
 
 ## Run
 
