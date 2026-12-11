@@ -61,7 +61,7 @@ export async function fetchLatest(): Promise<(Draw & { source: string }) | null>
 export function prizeCategory(mm: number, ms: number): string {
   const table: Record<string, string> = {
     "5+2": "Jackpot (5+2)", "5+1": "5+1", "5+0": "5+0", "4+2": "4+2", "4+1": "4+1", "4+0": "4+0",
-    "3+2": "3+2", "3+1": "3+1", "3+0": "3+0", "2+2": "2+2", "2+1": "2+1", "1+2": "1+2", "0+2": "0+2",
+    "3+2": "3+2", "3+1": "3+1", "3+0": "3+0", "2+2": "2+2", "2+1": "2+1", "1+2": "1+2", "2+0": "2+0",
   };
   return table[`${mm}+${ms}`] ?? "No prize";
 }
